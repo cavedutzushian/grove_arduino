@@ -1,0 +1,19 @@
+/**:
+  ros__parameters:
+    serial:
+      port: "auto"
+      baudrate: 115200
+      timeout_ms: 200
+      retry_count: 1
+      usb_ids: ["10c4:ea60"]
+    connection:
+      auto_reconnect: true
+      reconnect_interval_sec: 2.0
+      max_consecutive_failures: 5
+    polling:
+      dht_hz: 0.2
+      bmp_hz: 1.0
+      adc_hz: 5.0
+      button_hz: 10.0
+      acceleration_hz: 10.0
+    frame_id: "grove_link"
