@@ -1,20 +1,21 @@
 # Grove Beginner Kit for Arduino × ROS 2 Humble
 
-以 USB Serial 橋接 Seeeduino Lotus 與 Ubuntu 22.04。單一 Python 節點發布九種感測資料，接收 LED、蜂鳴器、OLED 控制，回報已確認的輸出設定與連線狀態。
+以 USB Serial 橋接 Grove Beginner Kit for Arduino 與 Ubuntu 22.04。單一 Python 節點發布九種感測資料，接收 LED、蜂鳴器、OLED 控制，回報已確認的輸出設定與連線狀態。
 
 [快速查詢 ROS 2 訊息與服務類型](#ros2-interfaces) · [從原始碼啟動](#從原始碼啟動) · [不接板子的快速驗證](#不接板子的快速驗證)
 
 ## 從原始碼啟動
 
-1. 有實體板時，先依 [韌體指南](docs/firmware.md) 安裝函式庫、燒錄 `firmware/grove_serial/grove_serial.ino`。舊版 `llmcmd_allinput` 只供參考。沒有板子也可用下方模擬器。
-2. 在已安裝 ROS 2 Humble 的 Ubuntu 22.04，將整份目錄放在 `~/ros2_ws/src/grove_beginner_arduino_ros2`。由工作區根目錄執行以下命令。rosdep 需已初始化並更新索引。
+1. 有實體板時，先依 [韌體指南](docs/firmware.md) 安裝函式庫、燒錄 `firmware/grove_serial/grove_serial.ino`。沒有板子也可用下方模擬器。
+2. 在已安裝 ROS 2 Humble 的 Ubuntu 22.04，將整份目錄放在 `~/ros2_ws/src/grove_arduino`。由工作區根目錄執行以下命令。rosdep 需已初始化並更新索引。
 
 ```bash
 source /opt/ros/humble/setup.bash
 cd ~/ros2_ws
-rosdep install --from-paths src/grove_beginner_arduino_ros2/grove_arduino --ignore-src -r -y
+rosdep install --from-paths src/grove_arduino/grove_arduino --ignore-src -r -y
 colcon build --packages-select grove_arduino --symlink-install
 source install/setup.bash
+sudo chmod 666 /dev/ttyUSB0
 ros2 launch grove_arduino grove.launch.py port:=/dev/ttyUSB0
 ```
 
@@ -25,7 +26,7 @@ ros2 launch grove_arduino grove.launch.py port:=/dev/ttyUSB0
 在第一個終端執行下列程式，保持執行並記下輸出的路徑。
 
 ```bash
-cd ~/ros2_ws/src/grove_beginner_arduino_ros2
+cd ~/ros2_ws/src/grove_arduino
 python3 tools/mock_arduino.py
 ```
 
