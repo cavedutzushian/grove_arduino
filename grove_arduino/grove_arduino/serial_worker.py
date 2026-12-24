@@ -1,5 +1,6 @@
 """Single-owner serial state machine. All deadlines use a monotonic clock."""
-from collections import Counter
+from collections import Counter, OrderedDict
+from dataclasses import dataclass, replace
 from queue import Empty, Queue
 from threading import Event, Lock, Thread
 from time import monotonic, time
@@ -26,12 +27,33 @@ class Resync(Exception):
     pass
 
 
+@dataclass(frozen=True)
+class SensorStats:
+    """Immutable snapshot shared between serial and diagnostics threads."""
+    samples: int = 0
+    total: float = 0.0
+    last: float = 0.0
+    peak: float = 0.0
+    timeouts: int = 0
+    late: int = 0
+
+    def received(self, ms, late=False):
+        return SensorStats(self.samples + 1, self.total + ms, ms, max(self.peak, ms),
+                           self.timeouts, self.late + int(late))
+
+    def fields(self):
+        return dict(last_latency_ms=round(self.last, 2) if self.samples else 'n/a',
+                    average_latency_ms=round(self.total / self.samples, 2) if self.samples else 'n/a',
+                    max_latency_ms=round(self.peak, 2) if self.samples else 'n/a',
+                    timeout_count=self.timeouts, late_response_count=self.late)
+
+
 class Worker(Thread):
-    def __init__(self, config, stamp=time, factory=serial.Serial, boot_delay=2.0):
+    def __init__(self, config, stamp=time, factory=serial.Serial, debug=None):
         super().__init__(daemon=True, name='grove-serial')
         self.cfg, self.stamp, self.factory = config, stamp, factory
-        self.boot_delay = boot_delay
-        self.schedule = Scheduler(config.rates)
+        self.debug = debug or (lambda message: None)
+        self.schedule = Scheduler(config.rates, config.offsets)
         self.events, self.services = Queue(), Queue()
         self.stop_event = Event()
         self.guard = Lock()
@@ -40,6 +62,9 @@ class Worker(Thread):
         self.io = None
         self.seq = self.failures = 0
         self.count = Counter()
+        self.sensor_stats = {dev: SensorStats() for dev in wire.GROUPS}
+        self.expired = OrderedDict()
+        self.partial = bytearray()
         self.last_tx = self.latency = 0.0
         self.phase = 'DISCONNECTED'
         self.active = None
@@ -68,6 +93,8 @@ class Worker(Thread):
                 self.active = None
 
     def offline(self):
+        self.expired.clear()
+        self.partial.clear()
         with self.guard:
             self.online = False
             self.schedule.reset(monotonic())
@@ -77,49 +104,119 @@ class Worker(Thread):
                 _, token, _ = self.services.get_nowait()
                 self.events.put(('done', token, False, 'Disconnected'))
 
+    def consume_late(self, raw, expected, now):
+        parts = raw.split(b',', 2)
+        if len(parts) < 3 or not parts[1].isdigit():
+            return False
+        seq = int(parts[1])
+        if seq not in self.expired:
+            return False
+        kind, dev, value, start = self.expired[seq]
+        try:
+            wire.parse(raw, seq, kind, dev, value)
+        except wire.DeviceError:
+            pass  # A delayed ERR still belongs to the original request.
+        except ValueError:
+            return False
+        del self.expired[seq]
+        ms = (now - start) * 1000
+        if dev in self.sensor_stats:
+            self.sensor_stats[dev] = self.sensor_stats[dev].received(ms, late=True)
+        self.count['late'] += 1
+        self.debug(f'Late RX: {raw!r} original latency={ms:.2f} ms')
+        self.events.put(('late', f'Late response: expected {expected} ID={self.seq}, '
+                         f'received {dev} ID={seq}, actual latency={ms:.2f} ms; discarded'))
+        return True
+
     def exchange(self, kind, dev, value=None):
-        for attempt in range(self.cfg.retries + 1):
+        hello = kind == 'SYS' and dev == 'HELLO'
+        timeout = self.cfg.handshake_timeout if hello else self.cfg.timeout
+        sensor = kind == 'GET' and dev in self.sensor_stats
+        if sensor:
+            timeout = self.cfg.sensor_timeouts[dev]
+        retries = self.cfg.handshake_retries if hello else self.cfg.retries
+        reasons = []
+        for attempt in range(retries + 1):
+            reason = 'no bytes received'
             if self.stop_event.is_set() and dev != 'DISCONNECT':
                 raise InterruptedError('Shutdown')
             if attempt:
                 self.count['retries'] += 1
             self.seq = self.seq % 65535 + 1
+            self.expired.pop(self.seq, None)
+            tx = wire.request(self.seq, kind, dev, value)
+            self.debug(f'TX: {tx!r} attempt={attempt+1}/{retries+1} timeout={timeout*1000:g} ms')
             self.last_tx = monotonic()
-            self.io.write(wire.request(self.seq, kind, dev, value))
-            deadline = self.last_tx + self.cfg.timeout
-            buf = bytearray()
+            self.io.write(tx)
+            deadline = self.last_tx + timeout
+            # A timed-out line may finish during the next transaction.
+            buf, self.partial = self.partial, bytearray()
             while monotonic() < deadline:
+                # Finish a bounded in-flight read before asking the board to
+                # disconnect. A slow DHT transaction can outlast both BYE waits.
+                if self.stop_event.is_set() and hello:
+                    raise InterruptedError('Shutdown')
                 chunk = self.io.read_until(b'\n', 320 - len(buf))
                 buf.extend(chunk)
                 if not buf.endswith(b'\n'):
                     if len(buf) >= 320:
+                        reason = 'oversized frame'
+                        self.debug(f'RX overflow: {bytes(buf)!r}')
                         self.io.reset_input_buffer()
+                        buf.clear()
                         break
                     continue
+                received = monotonic()
                 stamp = self.stamp()
+                elapsed = (received - self.last_tx) * 1000
+                raw = bytes(buf)
+                if self.expired and self.consume_late(raw, dev, received):
+                    reason = 'only late replies'
+                    buf.clear()
+                    continue
                 try:
-                    result = wire.parse(bytes(buf), self.seq, kind, dev, value)
-                except ValueError:
+                    result = wire.parse(raw, self.seq, kind, dev, value)
+                except ValueError as exc:
+                    reason = f'invalid response: {exc}'
+                    self.debug(f'Ignoring RX for {dev} id={self.seq}: {exc} raw={raw!r}')
                     buf.clear()
                     self.count['invalid'] += 1
                     continue
                 except wire.DeviceError as exc:
+                    self.debug(f'RX: {raw!r} response time={elapsed:.2f} ms')
+                    if sensor:
+                        self.sensor_stats[dev] = self.sensor_stats[dev].received(elapsed)
                     self.failures = 0
                     self.count['errors'] += 1
                     if str(exc) == 'NOT_CONNECTED':
                         raise Resync('Board restarted') from exc
                     raise
+                self.debug(f'RX: {raw!r} response time={elapsed:.2f} ms')
+                if sensor:
+                    self.sensor_stats[dev] = self.sensor_stats[dev].received(elapsed)
                 self.failures = 0
                 self.count['success'] += 1
-                self.latency = (monotonic() - self.last_tx) * 1000
+                self.latency = elapsed
                 if dev in wire.OUTPUTS + wire.GROUPS:
                     self.events.put(('sample', dev, result, stamp))
                 return result
+            if buf:
+                reason = 'incomplete frame'
+                self.debug(f'RX partial: {bytes(buf)!r}')
+                self.partial = buf
+            self.debug(f'{dev} timeout id={self.seq} ({reason})')
+            reasons.append(reason)
             self.count['timeouts'] += 1
+            if sensor:
+                stats = self.sensor_stats[dev]
+                self.sensor_stats[dev] = replace(stats, timeouts=stats.timeouts + 1)
+            self.expired[self.seq] = (kind, dev, value, self.last_tx)
+            if len(self.expired) > 128:
+                self.expired.popitem(last=False)
         self.failures += 1
         if self.failures >= self.cfg.limit:
             raise OSError('Consecutive timeout limit')
-        raise TimeoutError(dev + ' timeout')
+        raise TimeoutError(f'{dev} timeout ({", ".join(dict.fromkeys(reasons))})')
 
     def sync(self, reset=False):
         details = []
@@ -139,13 +236,20 @@ class Worker(Thread):
         if new_port:
             self.phase = 'CONNECTING'
             self.port = select_port(self.cfg)
+            self.debug(f'Opening {self.port} at {self.cfg.baud} baud')
             self.io = self.factory(self.port, self.cfg.baud, timeout=min(.02, self.cfg.timeout),
                                    write_timeout=self.cfg.timeout)
-            if self.stop_event.wait(self.boot_delay):
+            self.failures = 0
+            self.debug(f'Waiting for Arduino boot: {self.cfg.boot_delay}s')
+            if self.stop_event.wait(self.cfg.boot_delay):
                 raise InterruptedError('Shutdown')
             self.io.reset_input_buffer()
         self.phase = 'HANDSHAKING'
-        self.exchange('SYS', 'HELLO')
+        reply = self.exchange('SYS', 'HELLO')
+        self.debug(f'Handshake successful: {reply}')
+        # On NEW the board renders ONLINE immediately after sending HELLO.
+        if reply.endswith(',NEW') and self.stop_event.wait(.2):
+            raise InterruptedError('Shutdown')
         self.phase = 'SYNCING'
         ok, message = self.sync()
         if not ok:

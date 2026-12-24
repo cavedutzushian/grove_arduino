@@ -25,7 +25,8 @@ class GroveArduinoNode(Node):
         super().__init__('grove_arduino_node', namespace='grove')
         self.cfg = Config({k: self.declare_parameter(
             k, v, ParameterDescriptor(read_only=True)).value for k, v in DEFAULTS.items()})
-        self.worker = Worker(self.cfg, lambda: self.get_clock().now().to_msg())
+        self.worker = Worker(self.cfg, lambda: self.get_clock().now().to_msg(),
+                             debug=self.get_logger().debug)
         self.sensors = Sensors(self)
         self.actuators = Actuators(self)
         self.diag = Diagnostics(self)
@@ -64,6 +65,8 @@ class GroveArduinoNode(Node):
             elif kind == 'connected':
                 self.actuators.publish('CONNECTED', args[0])
                 self.get_logger().info('Connected' if args[0] else 'Disconnected')
+            elif kind == 'late':
+                self.get_logger().warning(args[0])
             elif kind == 'warning':
                 self.diag.errors[args[0]] = args[1]
                 self.get_logger().warning(f'{args[0]}: {args[1]}')

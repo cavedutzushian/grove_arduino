@@ -6,8 +6,17 @@
       timeout_ms: 200
       retry_count: 1
       usb_ids: ["10c4:ea60"]
+    sensor_timeout:
+      dht_ms: 1000
+      bmp_ms: 200
+      adc_ms: 200
+      button_ms: 200
+      acceleration_ms: 200
     connection:
       auto_reconnect: true
+      boot_delay_sec: 3.0
+      handshake_timeout_ms: 1500
+      handshake_retry_count: 2
       reconnect_interval_sec: 2.0
       max_consecutive_failures: 5
     polling:
@@ -16,4 +25,10 @@
       adc_hz: 5.0
       button_hz: 10.0
       acceleration_hz: 10.0
+    phase_offset:
+      acceleration_ms: 0
+      button_ms: 15
+      adc_ms: 30
+      bmp_ms: 45
+      dht_ms: 60
     frame_id: "grove_link"

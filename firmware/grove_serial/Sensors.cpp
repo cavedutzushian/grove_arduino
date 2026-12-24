@@ -1,7 +1,8 @@
 #include "Sensors.h"
 #include "Protocol.h"
 #include <Wire.h>
-#include <DHT.h>
+#include "WireCompat.h"
+#include "GroveDHT.h"
 #include <Seeed_BMP280.h>
 #include <LIS3DHTR.h>
 
@@ -31,9 +32,11 @@ void readSensor(Device dev, uint16_t id, const char* name) {
   float a=0,b=0,c=0;
   if ((dev==BMP_DEV && !bmpOK) || (dev==ACC_DEV && !accOK))
     return errorReply(id,F("SENSOR_INIT_FAIL"));
-  Wire.clearWireTimeoutFlag();
+  WireCompat::clear(Wire);
   switch (dev) {
     case DHT_DEV:
+      // Adafruit DHT 1.4.7 reuses the same validated frame for both fields.
+      if (!dht.read()) return errorReply(id,F("SENSOR_READ_FAIL"));
       a=dht.readTemperature(); b=dht.readHumidity(); break;
     case BMP_DEV:
       if (!present(BMP280_ADDRESS)) return errorReply(id,F("SENSOR_READ_FAIL"));
@@ -48,7 +51,7 @@ void readSensor(Device dev, uint16_t id, const char* name) {
     case BTN_DEV: a=digitalRead(BUTTON_PIN); break;
     default: return errorReply(id,F("UNKNOWN_DEVICE"));
   }
-  if (!isfinite(a) || !isfinite(b) || !isfinite(c) || Wire.getWireTimeoutFlag())
+  if (!isfinite(a) || !isfinite(b) || !isfinite(c) || WireCompat::timedOut(Wire))
     return errorReply(id,F("SENSOR_READ_FAIL"));
   prefix(F("DATA"),id,name);
   uint8_t digits=(dev==ADC_DEV || dev==BTN_DEV) ? 0 : (dev==ACC_DEV ? 4 : 2);

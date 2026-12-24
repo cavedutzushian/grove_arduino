@@ -4,8 +4,9 @@ from threading import Lock
 
 
 class Scheduler:
-    def __init__(self, rates):
+    def __init__(self, rates, offsets=None):
         self.period = {d: 1.0 / hz for d, hz in rates.items() if hz}
+        self.offsets = dict(offsets or {})
         self.skipped = Counter()
         self.lock = Lock()
         self.commands = OrderedDict()
@@ -14,7 +15,8 @@ class Scheduler:
     def reset(self, now):
         with self.lock:
             self.commands.clear()
-        self.next_due = dict.fromkeys(self.period, now)
+        # Anchor each group to the same session start; never add the offset again.
+        self.next_due = {d: now + self.offsets.get(d, 0.0) for d in self.period}
         self.burst = 0
 
     def submit(self, device, value):

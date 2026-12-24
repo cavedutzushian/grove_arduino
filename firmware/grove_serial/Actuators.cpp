@@ -11,12 +11,16 @@ void beginOutputs() {
   digitalWrite(BUZZER_PIN,LOW);
 }
 
-void resetOutputs(Flash status) {
+void clearOutputs() {
   ledOn=false;
   frequency=0;
   digitalWrite(LED_PIN,LOW);
   noTone(BUZZER_PIN);
   clearCustom();
+}
+
+void resetOutputs(Flash status) {
+  clearOutputs();
   systemScreen(status);
 }
 
@@ -41,7 +45,7 @@ Flash setOutput(Device dev, char* value) {
     if (n) tone(BUZZER_PIN,frequency);
     else noTone(BUZZER_PIN);
   }
-  systemScreen(F("CONNECTED"));
+  systemScreen(F("ONLINE"));
   return nullptr;
 }
 

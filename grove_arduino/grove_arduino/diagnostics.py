@@ -29,7 +29,7 @@ class Diagnostics:
             report.status.append(status)
 
         counts = w.count.copy()
-        stats = {k: counts[k] for k in ('success', 'timeouts', 'retries', 'invalid', 'errors')}
+        stats = {k: counts[k] for k in ('success', 'timeouts', 'retries', 'invalid', 'errors', 'late')}
         stats.update(baud=w.cfg.baud, protocol='GROVE_BEGINNER,1.0', port=w.port,
                      latency_ms=round(w.latency, 2), queue=w.schedule.depth() + w.services.qsize(),
                      reconnects=max(0, counts['connections'] - 1))
@@ -41,7 +41,10 @@ class Diagnostics:
                 level, msg = 1, self.errors[dev]
             if rate and age > max(2, 3 / rate):
                 level, msg = 3, 'Stale'
-            add(dev, level, msg, dict(target_hz=rate, skipped=w.schedule.skipped[dev],
+            add(dev, level, msg, dict(**w.sensor_stats[dev].fields(),
+                                      phase_offset_ms=round(w.cfg.offsets[dev] * 1000),
+                                      timeout_ms=round(w.cfg.sensor_timeouts[dev] * 1000),
+                                      target_hz=rate, skipped=w.schedule.skipped[dev],
                                       age_sec=round(age, 2) if dev in self.last else 'never',
                                       actual_hz=round(self.samples[dev] / (now - self.start), 2)))
         self.start = now

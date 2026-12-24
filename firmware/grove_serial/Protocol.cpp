@@ -1,6 +1,7 @@
 #include "Protocol.h"
 #include "Sensors.h"
 #include "Actuators.h"
+#include "Display.h"
 
 static bool connected=false;
 static unsigned long lastRx=0;
@@ -49,13 +50,19 @@ static void processLine(char* line) {
       bool fresh=!connected;
       connected=true;
       lastRx=millis();
-      if (fresh) resetOutputs(F("CONNECTED"));
+      if (fresh) clearOutputs();
       prefix(F("SYS"),id,name);
       Serial.print(F("GROVE_BEGINNER,1.0"));
       if (fresh) Serial.print(F(",NEW"));
+      Serial.write('\n');
+      if (fresh) {
+        Serial.flush();  // Finish transmitting HELLO before I2C rendering.
+        systemScreen(F("ONLINE"));
+      }
+      return;
     } else if (MATCH(name,"DISCONNECT")) {
       connected=false;
-      resetOutputs(F("DISCONNECTED"));
+      resetOutputs(F("OFFLINE"));
       Serial.print(F("SYS,")); Serial.print(id); Serial.print(F(",BYE"));
     } else return errorReply(id,F("UNKNOWN_COMMAND"));
     Serial.write('\n');
@@ -83,7 +90,7 @@ static void processLine(char* line) {
 void pollSerial() {
   if (connected && millis()-lastRx>=COMM_TIMEOUT_MS) {
     connected=false;
-    resetOutputs(F("DISCONNECTED"));
+    resetOutputs(F("OFFLINE"));
   }
   if (!Serial.available()) return;
   char c=Serial.read();

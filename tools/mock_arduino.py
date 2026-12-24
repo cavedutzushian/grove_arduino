@@ -34,6 +34,8 @@ class Board:
             return b'bad-frame\n'
         if self.fault == 'delay':
             time.sleep(.35)
+        if self.fault == 'slow-dht' and raw.rstrip().endswith(b',DHT'):
+            time.sleep(.533)
         seq = 0
         try:
             if len(raw) > 320:
@@ -110,7 +112,7 @@ def open_board():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--fault', choices=['drop', 'garbage', 'wrong-id', 'sensor', 'delay'])
+    parser.add_argument('--fault', choices=['drop', 'garbage', 'wrong-id', 'sensor', 'delay', 'slow-dht'])
     args = parser.parse_args()
     port, board, close = open_board()
     board.fault = args.fault

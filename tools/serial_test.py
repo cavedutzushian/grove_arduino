@@ -16,22 +16,25 @@ def main():
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--outputs', action='store_true', help='Brief LED, buzzer and OLED test')
     args = parser.parse_args()
-    with serial.Serial(args.port, 115200, timeout=.5, write_timeout=.5) as port:
-        time.sleep(2)
+    with serial.Serial(args.port, 115200, timeout=1.5, write_timeout=.5) as port:
+        time.sleep(3)
         port.reset_input_buffer()
         seq = 0
 
         def send(kind, dev, val=None):
             nonlocal seq
             seq += 1
+            port.timeout = 1.5 if kind == 'SYS' else (1.0 if dev == 'DHT' else .5)
+            start = time.monotonic()
             port.write(wire.request(seq, kind, dev, val))
             raw = port.read_until(b'\n', 320)
             if not raw.endswith(b'\n'):
                 raise TimeoutError(dev)
             result = wire.parse(raw, seq, kind, dev, val)
-            print('[PASS]', dev, repr(result))
+            print('[PASS]', dev, repr(result), f'{(time.monotonic()-start)*1000:.2f} ms')
 
         send('SYS', 'HELLO')
+        time.sleep(.2)
         if args.interactive:
             print('After 3 s idle, send SYS,1,HELLO to reconnect.')
             while True:

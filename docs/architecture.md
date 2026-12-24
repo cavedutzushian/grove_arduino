@@ -1,6 +1,6 @@
 # Grove Beginner Kit 與 ROS 2 雙向橋接規格
 
-本文件彙整 Q1–Q73 的設計決議。Serial 協定版本為 1.0。驗證方式與實機限制見 [testing.md](testing.md)。
+本文件彙整 Q1–Q84 的設計決議。Serial 協定版本為 1.0。驗證方式與實機限制見 [testing.md](testing.md)。
 
 ## 部署與資料流（Q1–Q8、Q57–Q59）
 
@@ -51,7 +51,7 @@ flowchart LR
 |cmd/buzzer|state/buzzer|std_msgs/msg/UInt16|D5，0 停止，100–5000 Hz|
 |cmd/oled|state/oled|std_msgs/msg/String|SSD1306 I2C，128×64，空字串代表系統畫面|
 
-只發布經 ACK 或 GET 確認的韌體設定。OLED 使用 U8x8，16 欄 × 8 行。全畫面更新，可列印 ASCII、自動折行、換行，超出容量拒絕整筆，內容相同不刷新。系統畫面顯示裝置、版本、WAITING／CONNECTED／DISCONNECTED 及相應的鮑率或 LED、Buzzer 設定。自訂內容保持至清除或斷線。
+只發布經 ACK 或 GET 確認的韌體設定。OLED 使用 U8x8 NONAME，16 欄 × 8 行。全畫面更新，可列印 ASCII、自動折行、換行，超出容量拒絕整筆，內容相同不刷新。系統畫面顯示 Grove ROS2、版本、WAITING／ONLINE／OFFLINE、鮑率、LED 及 Buzzer 設定。自訂內容保持至清除或斷線。
 
 另發布 `state/connected`（std_msgs/msg/Bool）及全域 `/diagnostics`（diagnostic_msgs/msg/DiagnosticArray，1 Hz）。共 14 個應用 Publisher、3 個 Subscriber、3 個管理 Service。所有應用 Topic 使用 Reliable、Keep Last。感測器 Volatile 深度 5，命令 Volatile 深度 10，狀態 Transient Local 深度 1。新訂閱者要取得保留狀態也須使用相容的 Transient Local 設定。
 
@@ -90,7 +90,7 @@ Logger 與 Diagnostics 記錄埠、鮑率、韌體識別、連線階段、成功
 
 OLED 的 SET、ACK、DATA 只切前三個逗號，保留尾端空欄與空白。換行編為 `\n`，反斜線編為 `\\`。先解碼再檢查畫面容量。即使 128 字元全為反斜線，256 bytes 加標頭仍可放進 320 bytes。
 
-驗證 ID、類型、裝置、欄位、有限數值與範圍。延遲或無法配對的回覆不可更新狀態。每次等待 200 ms，逾時以新 ID 重試一次。配對的 `ERR,<id>,<code>` 不重試。代碼如下。
+驗證 ID、類型、裝置、欄位、有限數值與範圍。延遲或無法配對的回覆不可更新狀態。HELLO 每次等待 1500 ms，最多重試兩次。GET DHT 等待 1000 ms，其他請求預設 200 ms，最多重試一次。重試改用新 ID。配對的 `ERR,<id>,<code>` 不重試。代碼如下。
 
 ```text
 NOT_CONNECTED    UNKNOWN_COMMAND  UNKNOWN_DEVICE   INVALID_FORMAT  INVALID_VALUE
@@ -117,8 +117,17 @@ Launch 為 `grove.launch.py`，參數 port（未指定時沿用 YAML）、namesp
       baudrate: 115200
       timeout_ms: 200
       retry_count: 1
+    sensor_timeout:
+      dht_ms: 1000
+      bmp_ms: 200
+      adc_ms: 200
+      button_ms: 200
+      acceleration_ms: 200
     connection:
       auto_reconnect: true
+      boot_delay_sec: 3.0
+      handshake_timeout_ms: 1500
+      handshake_retry_count: 2
       reconnect_interval_sec: 2.0
       max_consecutive_failures: 5
     polling:
@@ -127,6 +136,12 @@ Launch 為 `grove.launch.py`，參數 port（未指定時沿用 YAML）、namesp
       adc_hz: 5.0
       button_hz: 10.0
       acceleration_hz: 10.0
+    phase_offset:
+      acceleration_ms: 0
+      button_ms: 15
+      adc_ms: 30
+      bmp_ms: 45
+      dht_ms: 60
     frame_id: "grove_link"
 ```
 
@@ -136,7 +151,8 @@ Launch 為 `grove.launch.py`，參數 port（未指定時沿用 YAML）、namesp
 - `firmware/grove_serial/` 放置 grove_serial.ino、Config.h 與 Protocol、Sensors、Actuators、Display 的 .h/.cpp。沿用 Arduino、Wire、U8x8lib、DHT、Seeed_BMP280、LIS3DHTR。編譯時核對版本、API、LIS 單位、BMP 參考氣壓與 SRAM；實機核對板型、USB 識別及輸出。
 - `tools/serial_test.py` 預設唯讀，另支援互動與明確啟用的輸出測試。`tools/mock_arduino.py` 模擬正常與異常回覆、錯誤 ID、格式錯誤、延遲、逾時、斷線與 Watchdog。
 - 單元與整合測試涵蓋協定、設定、排程、換算、Serial Worker、Topics、Services。Ubuntu Humble 執行 colcon build/test 與 test-result，硬體另驗證，第一版不建置 CI。
-- README 與 docs 使用繁體中文。文件分為 architecture、serial_protocol、ros2_interface、firmware、configuration、testing、troubleshooting。程式命名、註解、Docstring、Log、OLED、協定用英文。待定授權，不新增授權條款。
+- README 與 docs 使用繁體中文。程式命名、註解、Docstring、Log、OLED、協定用英文。專案採 MIT 授權，保留第三方版權聲明。
+- Q83 在每次握手且同步成功後設定各組第一次輪詢時間，後續僅按週期遞增。Q84 由 tools/analyze_log.py 在節點外離線解析終端紀錄，不干擾 Serial Worker。
 - 分階段交付：結構與規格 → 韌體 → Python 協定與工具 → 通訊與排程 → ROS 介面 → 診斷與設定 → 模擬與測試 → 整體驗證及文件。
 
 ## 補充決議

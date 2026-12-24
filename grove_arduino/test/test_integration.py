@@ -21,10 +21,11 @@ def wait_for(predicate, step=lambda: time.sleep(.01), timeout=5):
 def test_idle_reset_and_recovery():
     port, board, close = open_board()
     cfg = Config({'serial.port': port, 'serial.timeout_ms': 40,
+                  'connection.boot_delay_sec': 0.0, 'connection.handshake_timeout_ms': 40,
                   'connection.reconnect_interval_sec': .15,
                   **{'polling.' + k + '_hz': 0.0
                      for k in ('adc', 'button', 'bmp', 'acceleration')}})
-    w = Worker(cfg, boot_delay=0)
+    w = Worker(cfg)
     try:
         assert not w.submit('LED', True)
         w.start()
@@ -50,17 +51,42 @@ def test_idle_reset_and_recovery():
     assert not w.is_alive() and not board.online
 
 
+def test_shutdown_during_slow_dht():
+    port, board, close = open_board()
+    board.fault = 'slow-dht'
+    cfg = Config({'serial.port': port, 'connection.boot_delay_sec': 0.0,
+                  **{'polling.' + k + '_hz': 0.0
+                     for k in ('adc', 'button', 'bmp', 'acceleration')}})
+    worker = Worker(cfg)
+    try:
+        worker.start()
+        wait_for(lambda: worker.online and worker.seq == 5)
+        time.sleep(.05)
+        worker.stop_event.set()
+        worker.join(3)
+        assert not worker.is_alive()
+        assert not board.online
+        assert worker.count['timeouts'] == 0
+        assert worker.sensor_stats['DHT'].samples == 1
+    finally:
+        worker.stop_event.set()
+        worker.join(3)
+        close()
+
+
 def test_ros_graph():
     rclpy = pytest.importorskip('rclpy')
     from diagnostic_msgs.msg import DiagnosticArray
     from geometry_msgs.msg import Vector3Stamped
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.qos import QoSProfile, DurabilityPolicy
-    from sensor_msgs.msg import RelativeHumidity
+    from sensor_msgs.msg import RelativeHumidity, Temperature
     from std_msgs.msg import Bool, String, UInt16
     from std_srvs.srv import Trigger
     from grove_arduino.grove_arduino_node import GroveArduinoNode
     port, board, close = open_board()
+    board.fault = 'slow-dht'
+    board.samples['DHT'] = '24.00,78.00'
     rclpy.init(args=['--ros-args', '-p', 'serial.port:=' + port,
                      '-p', 'polling.dht_hz:=0.5'])
     executor = SingleThreadedExecutor()
@@ -86,6 +112,7 @@ def test_ros_graph():
 
     try:
         for topic, cls in [('sensor/humidity', RelativeHumidity),
+                           ('sensor/temperature', Temperature),
                            ('sensor/acceleration', Vector3Stamped),
                            ('state/connected', Bool), ('state/led', Bool),
                            ('state/buzzer', UInt16), ('state/oled', String),
@@ -93,8 +120,21 @@ def test_ros_graph():
             peer.create_subscription(cls, topic if topic.startswith('/') else '/grove/' + topic,
                                      lambda msg, key=topic: seen.update({key: msg}),
                                      qos if topic.startswith('state') else 5)
-        check(lambda: len(seen) == 7 and seen['state/connected'].data)
-        assert seen['sensor/humidity'].relative_humidity == .65
+        check(lambda: len(seen) == 8 and seen['state/connected'].data)
+        assert seen['sensor/humidity'].relative_humidity == .78
+        assert seen['sensor/temperature'].temperature == 24.
+        assert seen['sensor/temperature'].header.stamp == seen['sensor/humidity'].header.stamp
+
+        def dht_stats():
+            status = next(s for s in seen['/diagnostics'].status if s.name.endswith('/DHT'))
+            return {kv.key: kv.value for kv in status.values}
+
+        check(lambda: dht_stats()['last_latency_ms'] != 'n/a')
+        stats = dht_stats()
+        assert stats['timeout_ms'] == '1000'
+        assert stats['timeout_count'] == stats['late_response_count'] == '0'
+        assert float(stats['average_latency_ms']) >= 530
+        assert float(stats['max_latency_ms']) >= 530
         assert seen['sensor/acceleration'].vector.z == 9.80665
         assert seen['sensor/acceleration'].header.frame_id == 'grove_link'
         for key, cls, value in [('led', Bool, True), ('buzzer', UInt16, 440),

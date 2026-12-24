@@ -3,8 +3,8 @@
   <name>grove_arduino</name>
   <version>0.1.0</version>
   <description>Serial bridge for Grove Beginner Kit for Arduino</description>
-  <maintainer email="maintainer@example.com">Grove Arduino maintainer</maintainer>
-  <license>TODO</license>
+  <maintainer email="service@cavedu.com">CAVEDU</maintainer>
+  <license>MIT</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>

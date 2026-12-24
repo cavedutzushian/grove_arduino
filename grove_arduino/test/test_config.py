@@ -18,7 +18,21 @@ def test_yaml():
 
 
 @pytest.mark.parametrize('key,val', [('polling.dht_hz', 1.0), ('serial.timeout_ms', 0),
-                                     ('polling.bmp_hz', -1.0), ('serial.usb_ids', ['bad'])])
+                                     ('polling.bmp_hz', -1.0), ('serial.usb_ids', ['bad']),
+                                     ('phase_offset.adc_ms', -1)])
 def test_invalid(key, val):
     with pytest.raises(ValueError):
         Config({key: val})
+
+
+@pytest.mark.parametrize('key,val', [('boot_delay_sec', -1.0), ('handshake_timeout_ms', 0),
+                                     ('handshake_retry_count', -1)])
+def test_bad_handshake_settings(key, val):
+    with pytest.raises(ValueError):
+        Config({'connection.' + key: val})
+
+
+@pytest.mark.parametrize('ms', [0, -10, 1001, 2.5])
+def test_bad_sensor_timeout(ms):
+    with pytest.raises(ValueError):
+        Config({'sensor_timeout.dht_ms': ms})

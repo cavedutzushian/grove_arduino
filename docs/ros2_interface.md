@@ -1,5 +1,22 @@
 # ROS 2 介面
 
+## 每組感測器的 /diagnostics
+
+每秒輸出 DHT、BMP、ADC、BTN、ACC 五組資料。以預設節點的 /grove/grove_arduino_node/DHT 為例：
+
+|欄位|意義|
+|---|---|
+|timeout_ms|單次等待上限，DHT 預設 1000 ms|
+|last_latency_ms|最近配對回覆的毫秒數|
+|average_latency_ms|本次節點執行期間配對回覆的平均毫秒數|
+|max_latency_ms|本次節點執行期間最大的回覆毫秒數|
+|timeout_count|逾時次數，每次嘗試分開計數|
+|late_response_count|已逾時而後來收到且能對應原請求的回覆數|
+
+延遲從原始 TX 到完整 RX 計算，包含有效的晚到回覆及已配對的 ERR。未收到可配對回覆時為 n/a。逾時且晚到的同一筆會分別增加兩種計數。計數跨重連保留，重新啟動節點才清零。每條連線最多追蹤 128 筆逾時請求，斷線或 ID 重用時移除對應紀錄。晚到的資料只更新統計及警告，不發布為新量測值。DHT 預設每 5 秒一筆，1 秒統計窗的 actual_hz 偶爾為 0 屬正常。
+
+## Topics 與服務
+
 節點預設為 `/grove/grove_arduino_node`。下列相對路徑均加上 namespace，唯獨 /diagnostics 固定為全域。以下型別簡寫為 package/Type，CLI 使用 package/msg/Type。
 
 |Publisher|型別|單位或內容|預設 Hz|

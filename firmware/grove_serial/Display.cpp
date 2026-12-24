@@ -2,7 +2,7 @@
 #include "Actuators.h"
 #include <U8x8lib.h>
 
-static U8X8_SSD1306_128X64_ALT0_HW_I2C screen(U8X8_PIN_NONE);
+static U8X8_SSD1306_128X64_NONAME_HW_I2C screen(U8X8_PIN_NONE);
 static char text[136];  // 128 glyphs, seven line breaks and NUL.
 
 void beginDisplay() {
@@ -14,12 +14,14 @@ void beginDisplay() {
 void systemScreen(Flash status) {
   if (text[0]) return;
   screen.clear();
-  screen.setCursor(0,0); screen.print(F("Grove Beginner"));
-  screen.setCursor(0,1); screen.print(F("Protocol v1.0"));
-  screen.setCursor(0,3); screen.print(status);
-  screen.setCursor(0,5); screen.print(F("LED:")); screen.print(ledOn ? F("ON") : F("OFF"));
-  screen.setCursor(0,6); screen.print(F("Buzzer:")); screen.print(frequency); screen.print(F("Hz"));
-  screen.setCursor(0,7); screen.print(F("Baud:115200"));
+  screen.setCursor(0,0); screen.print(F("Grove ROS2"));
+  screen.setCursor(0,1); screen.print(F("----------------"));
+  screen.setCursor(0,2); screen.print(F("Status: ")); screen.print(status);
+  // Leave row 3 blank and align all values at column 8.
+  screen.setCursor(0,4); screen.print(F("LED:    ")); screen.print(ledOn ? F("ON") : F("OFF"));
+  screen.setCursor(0,5); screen.print(F("Buzzer: ")); screen.print(frequency); screen.print(F("Hz"));
+  screen.setCursor(0,6); screen.print(F("----------------"));
+  screen.setCursor(0,7); screen.print(F("V1.0   ")); screen.print(BAUD); screen.print(F("bps"));
 }
 
 // Decode in place. Wrap only before the next printable character.
@@ -41,7 +43,7 @@ Flash setScreen(char* encoded) {
   *out=0;
   if (!strcmp(text,encoded)) return nullptr;
   strcpy(text,encoded);
-  if (!text[0]) { systemScreen(F("CONNECTED")); return nullptr; }
+  if (!text[0]) { systemScreen(F("ONLINE")); return nullptr; }
   screen.clear();
   x=y=0;
   for (char* p=text; *p; ++p) {

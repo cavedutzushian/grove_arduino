@@ -1,4 +1,5 @@
 #include <Wire.h>
+#include "WireCompat.h"
 #include <avr/wdt.h>
 #include "Protocol.h"
 #include "Actuators.h"
@@ -11,7 +12,7 @@ void setup() {
   beginOutputs();
   Serial.begin(BAUD);
   Wire.begin();
-  Wire.setWireTimeout(25000, true);
+  WireCompat::configure(Wire);
   wdt_enable(WDTO_2S);  // Recover from a stalled I2C library call.
   beginDisplay();
   beginSensors();
